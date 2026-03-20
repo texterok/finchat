@@ -34,7 +34,7 @@ export function formatFinancialsForLLM(
       if (v === null || v === undefined) return "—"
       if (row.isPercent) return `${v.toFixed(1)}%`
       if (row.isEps) return v.toFixed(2)
-      return v.toLocaleString("en-US")
+      return v.toLocaleString("ru-RU")
     })
 
     lines.push([name, ...values].join(" | "))

@@ -13,12 +13,14 @@ import {
 interface SeriesItem {
   name: string
   data: { x: string; y: number }[]
+  axis?: "left" | "right"
 }
 
 interface ChartSpec {
   type: "line" | "bar" | "area" | "composed"
   title?: string
   unit?: string
+  unitRight?: string
   forecast?: string[]
   series: SeriesItem[]
 }
@@ -42,59 +44,82 @@ function buildRows(series: SeriesItem[]): Record<string, number>[] {
 }
 
 function fmt(value: number, unit?: string) {
-  if (unit === "%") return `${value.toFixed(1)}%`
+  if (unit === "%" || unit?.endsWith("%")) return `${value.toFixed(1)}%`
   if (unit === "$") return `$${value.toFixed(2)}`
   return value.toLocaleString("ru-RU") + (unit ? ` ${unit}` : "")
+}
+
+function makeTickFormatter(unit?: string) {
+  return (v: number) => {
+    if (unit === "%" || unit?.endsWith("%")) return `${v}%`
+    if (unit === "$") return `$${v.toFixed(2)}`
+    if (Math.abs(v) >= 1000) return `${(v / 1000).toFixed(0)}k`
+    return String(v)
+  }
 }
 
 export function FinChart({ spec }: { spec: ChartSpec }) {
   const rows = buildRows(spec.series)
   const forecast = spec.forecast ?? []
 
-  const tickFormatter = (v: number) => {
-    if (Math.abs(v) >= 1000) return `${(v / 1000).toFixed(0)}k`
-    return String(v)
-  }
+  const leftSeries = spec.type === "composed"
+    ? spec.series.filter(s => s.axis !== "right")
+    : spec.series
+  const rightSeries = spec.type === "composed"
+    ? spec.series.filter(s => s.axis === "right")
+    : []
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const tooltipFormatter = (value: any) =>
-    typeof value === "number" ? fmt(value, spec.unit) : String(value ?? "")
+  const tooltipFormatter = (value: any, name: any) => {
+    const n = String(name ?? "")
+    const s = spec.series.find(s => s.name === n)
+    const unit = s?.axis === "right" ? (spec.unitRight ?? spec.unit) : spec.unit
+    return [typeof value === "number" ? fmt(value, unit) : String(value ?? ""), n]
+  }
 
   const commonProps = {
     data: rows,
-    margin: { top: 4, right: 8, left: 0, bottom: 0 },
+    margin: { top: 4, right: spec.type === "composed" ? 40 : 8, left: 0, bottom: 0 },
   }
 
-  const axes = (
-    <>
-      <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-      <XAxis
-        dataKey="x"
-        tick={{ fontSize: 11, fill: "#888" }}
-        axisLine={false}
-        tickLine={false}
-      />
-      <YAxis
-        tick={{ fontSize: 11, fill: "#888" }}
-        axisLine={false}
-        tickLine={false}
-        width={40}
-        tickFormatter={tickFormatter}
-      />
-      <Tooltip
-        formatter={tooltipFormatter}
-        contentStyle={{
-          border: "1px solid #e5e5e5",
-          borderRadius: 8,
-          fontSize: 12,
-          boxShadow: "0 2px 8px rgba(0,0,0,0.08)",
+  const firstForecast = forecast.length > 0 ? rows.findIndex(r => String(r.x) === forecast[0]) : -1
+  const refLine = firstForecast > 0 ? (
+    <ReferenceLine
+      x={forecast[0]}
+      stroke="#d0d0d0"
+      strokeDasharray="4 3"
+      label={{ value: "прогноз", position: "insideTopLeft", fontSize: 10, fill: "#aaa" }}
+    />
+  ) : null
+
+  function makeLine(s: SeriesItem, i: number) {
+    const color = COLORS[i % COLORS.length]
+    const fColor = FORECAST_COLORS[i % FORECAST_COLORS.length]
+    return (
+      <Line
+        key={s.name}
+        type="monotone"
+        dataKey={s.name}
+        stroke={color}
+        strokeWidth={2}
+        yAxisId={s.axis === "right" ? "right" : "left"}
+        dot={(props: { cx?: number; cy?: number; payload?: { x: string } }) => {
+          const isForecast = forecast.includes(props.payload?.x ?? "")
+          return (
+            <circle
+              key={`dot-${props.cx}-${props.cy}`}
+              cx={props.cx ?? 0}
+              cy={props.cy ?? 0}
+              r={3}
+              fill={isForecast ? "#fff" : color}
+              stroke={isForecast ? fColor : color}
+              strokeWidth={2}
+            />
+          )
         }}
       />
-      {spec.series.length > 1 && (
-        <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
-      )}
-    </>
-  )
+    )
+  }
 
   function renderSeries() {
     return spec.series.map((s, i) => {
@@ -118,7 +143,7 @@ export function FinChart({ spec }: { spec: ChartSpec }) {
           />
         )
       }
-      // line / composed
+      // line
       return (
         <Line
           key={s.name}
@@ -145,26 +170,78 @@ export function FinChart({ spec }: { spec: ChartSpec }) {
     })
   }
 
-  // Граница прогноза — первый прогнозный период
-  const firstForecast = forecast.length > 0 ? rows.findIndex(r => String(r.x) === forecast[0]) : -1
-
-  const refLine = firstForecast > 0 ? (
-    <ReferenceLine
-      x={forecast[0]}
-      stroke="#d0d0d0"
-      strokeDasharray="4 3"
-      label={{ value: "прогноз", position: "insideTopLeft", fontSize: 10, fill: "#aaa" }}
-    />
-  ) : null
-
   let chart: React.ReactNode
 
-  if (spec.type === "bar") {
-    chart = <BarChart {...commonProps}>{axes}{renderSeries()}{refLine}</BarChart>
+  if (spec.type === "composed") {
+    chart = (
+      <ComposedChart {...commonProps}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+        <XAxis dataKey="x" tick={{ fontSize: 11, fill: "#888" }} axisLine={false} tickLine={false} />
+        <YAxis
+          yAxisId="left"
+          tick={{ fontSize: 11, fill: "#888" }}
+          axisLine={false}
+          tickLine={false}
+          width={40}
+          tickFormatter={makeTickFormatter(spec.unit)}
+        />
+        {rightSeries.length > 0 && (
+          <YAxis
+            yAxisId="right"
+            orientation="right"
+            tick={{ fontSize: 11, fill: "#888" }}
+            axisLine={false}
+            tickLine={false}
+            width={36}
+            tickFormatter={makeTickFormatter(spec.unitRight ?? "%")}
+          />
+        )}
+        <Tooltip
+          formatter={tooltipFormatter}
+          contentStyle={{ border: "1px solid #e5e5e5", borderRadius: 8, fontSize: 12, boxShadow: "0 2px 8px rgba(0,0,0,0.08)" }}
+        />
+        <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
+        {refLine}
+        {leftSeries.map((s, i) => makeLine(s, i))}
+        {rightSeries.map((s, i) => makeLine(s, leftSeries.length + i))}
+      </ComposedChart>
+    )
+  } else if (spec.type === "bar") {
+    chart = (
+      <BarChart {...commonProps}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+        <XAxis dataKey="x" tick={{ fontSize: 11, fill: "#888" }} axisLine={false} tickLine={false} />
+        <YAxis tick={{ fontSize: 11, fill: "#888" }} axisLine={false} tickLine={false} width={40} tickFormatter={makeTickFormatter(spec.unit)} />
+        <Tooltip formatter={tooltipFormatter} contentStyle={{ border: "1px solid #e5e5e5", borderRadius: 8, fontSize: 12, boxShadow: "0 2px 8px rgba(0,0,0,0.08)" }} />
+        {spec.series.length > 1 && <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />}
+        {refLine}
+        {renderSeries()}
+      </BarChart>
+    )
   } else if (spec.type === "area") {
-    chart = <AreaChart {...commonProps}>{axes}{renderSeries()}{refLine}</AreaChart>
+    chart = (
+      <AreaChart {...commonProps}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+        <XAxis dataKey="x" tick={{ fontSize: 11, fill: "#888" }} axisLine={false} tickLine={false} />
+        <YAxis tick={{ fontSize: 11, fill: "#888" }} axisLine={false} tickLine={false} width={40} tickFormatter={makeTickFormatter(spec.unit)} />
+        <Tooltip formatter={tooltipFormatter} contentStyle={{ border: "1px solid #e5e5e5", borderRadius: 8, fontSize: 12, boxShadow: "0 2px 8px rgba(0,0,0,0.08)" }} />
+        {spec.series.length > 1 && <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />}
+        {refLine}
+        {renderSeries()}
+      </AreaChart>
+    )
   } else {
-    chart = <LineChart {...commonProps}>{axes}{renderSeries()}{refLine}</LineChart>
+    chart = (
+      <LineChart {...commonProps}>
+        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+        <XAxis dataKey="x" tick={{ fontSize: 11, fill: "#888" }} axisLine={false} tickLine={false} />
+        <YAxis tick={{ fontSize: 11, fill: "#888" }} axisLine={false} tickLine={false} width={40} tickFormatter={makeTickFormatter(spec.unit)} />
+        <Tooltip formatter={tooltipFormatter} contentStyle={{ border: "1px solid #e5e5e5", borderRadius: 8, fontSize: 12, boxShadow: "0 2px 8px rgba(0,0,0,0.08)" }} />
+        {spec.series.length > 1 && <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />}
+        {refLine}
+        {renderSeries()}
+      </LineChart>
+    )
   }
 
   return (
