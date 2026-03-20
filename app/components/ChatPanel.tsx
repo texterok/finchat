@@ -196,11 +196,21 @@ export function ChatPanel({ width, onWidthChange }: ChatPanelProps) {
             if (m.role === "assistant") {
               const isStreaming = isLoading && idx === messages.length - 1
               const hasChartTag = m.content.includes("<chart")
+              const chartClosed = m.content.includes("</chart>")
 
-              // Во время стриминга — скрываем сырой контент если там есть тег chart
-              if (isStreaming && hasChartTag) {
+              // Во время стриминга с chart-тегом (пока не закрылся) — скелетон
+              if (isStreaming && hasChartTag && !chartClosed) {
+                // Показываем текст до тега, если есть
+                const beforeChart = m.content.split("<chart")[0].trim()
                 return (
-                  <div key={m.id} className="space-y-1">
+                  <div key={m.id} className="space-y-2">
+                    {beforeChart && (
+                      <div className="flex justify-start">
+                        <div className="max-w-[88%] rounded-2xl rounded-bl-sm px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap bg-[#f5f5f5] text-[#1a1a1a]">
+                          {beforeChart}
+                        </div>
+                      </div>
+                    )}
                     <ChartSkeleton />
                   </div>
                 )
